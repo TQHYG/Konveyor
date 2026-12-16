@@ -63,14 +63,7 @@ void Monitor::applyOptions()
         if (previousFixedCount != m_options->layout.fixedWorkspaceCount) {
             m_transition.reset();
         }
-        if (m_options->layout.fixedWorkspaceCount == 0) {
-            if (m_workspaces.back().isOccupiedOrNamed()) {
-                appendEmptyWorkspace();
-            }
-            if (m_options->layout.emptyWorkspaceAboveFirst && m_workspaces.front().isOccupiedOrNamed()) {
-                prependEmptyWorkspace();
-            }
-        }
+        ensureEdgeEmptyWorkspaces();
         pruneWorkspaces();
     } else if (m_options->layout.fixedWorkspaceCount > 0) {
         maintainFixedWorkspaces();
@@ -112,19 +105,10 @@ void Monitor::refresh(bool isActive)
 
 void Monitor::tickAnimations()
 {
-    if (m_transition) {
-        if (Anim::Animation *anim = m_transition->animation()) {
-            if (anim->isFinished()) {
-                m_transition.reset();
-                pruneWorkspaces();
-            }
-        } else if (WorkspaceSwipe *gesture = m_transition->swipe()) {
-            if (gesture->edgeScrollLastTime && *gesture->edgeScrollLastTime != m_clock.rawNow()) {
-                gesture->edgeScrollLastTime = m_clock.rawNow();
-                gesture->edgeScrollActiveSince.reset();
-            }
-            clearIfDone(gesture->animation);
-        }
+    const Anim::Animation *anim = m_transition ? m_transition->animation() : nullptr;
+    if (anim && anim->isFinished()) {
+        m_transition.reset();
+        pruneWorkspaces();
     }
     for (Workspace &workspace : m_workspaces) {
         workspace.tickAnimations();

@@ -1,6 +1,7 @@
 #include "layout/engine/engineprivate.h"
 
 #include "layout/common/geometry.h"
+#include "layout/engine/enginedecoration.h"
 
 #include <algorithm>
 #include <iterator>
@@ -14,27 +15,6 @@ namespace
 
 constexpr int FullscreenStackingIndex = 1000000;
 constexpr int BackgroundFullscreenStackingIndex = -1;
-
-ResolvedPaint paintFor(const Config::Border &border, bool urgent, bool active)
-{
-    const Config::Paint &paint = urgent ? border.urgent : (active ? border.active : border.inactive);
-    return {paint.source, paint.color, paint.gradient};
-}
-
-DecorationState decorationFor(const Config::Border &border, bool enabled, bool urgent, bool active)
-{
-    DecorationState state;
-    state.enabled = enabled && border.enabled;
-    state.width = border.width;
-    state.paint = paintFor(border, urgent, active);
-    state.style = urgent ? border.urgentStyle : (active ? border.activeStyle : border.inactiveStyle);
-    return state;
-}
-
-bool drawsOnInactiveWindows(const Config::Border &ring)
-{
-    return ring.inactive.isSet() || (!ring.inactiveStyle.isEmpty() && ring.inactiveStyle != Config::kBorderStyleNone);
-}
 
 struct TileIndex
 {
@@ -120,8 +100,8 @@ TabBarState tabBarFor(const Column &column, const Workspace &workspace, QPointF 
 namespace
 {
 
-WindowState buildWindowState(
-    const Tile &tile, const Workspace &workspace, const WorkspaceRenderContext &context, QPointF renderPos, QPointF targetPos)
+WindowState buildWindowState(const Tile &tile, const Workspace &workspace, const WorkspaceRenderContext &context, QPointF renderPos,
+    QPointF targetPos, const RingHandover &ring = {})
 {
     const LayoutWindow &window = tile.window();
     WindowState state;
@@ -151,8 +131,7 @@ WindowState buildWindowState(
     state.requestedMinSize = nonZeroSize(window.minSize());
     state.requestedMaxSize = nonZeroSize(window.maxSize());
     const bool coversOutput = state.sizingMode == WindowMode::Fullscreen || state.requestedSizingMode == WindowMode::Fullscreen;
-    const bool ringShown = window.isActivated() || window.isUrgent() || drawsOnInactiveWindows(tile.focusRingConfig());
-    state.focusRing = decorationFor(tile.focusRingConfig(), ringShown && !coversOutput, window.isUrgent(), window.isActivated());
+    state.focusRing = focusRingFor(tile, coversOutput, ring);
     state.border
         = decorationFor(tile.borderConfig(), tile.borderThickness().has_value() && !coversOutput, window.isUrgent(), window.isActivated());
     state.eventEffects = workspace.options()->layout.eventEffects;
@@ -291,9 +270,10 @@ void Engine::Private::appendWorkspaceStates(
         targets.insert(ref.tile->id(), ref.pos);
     }
 
+    const RingHandover ring = ringHandoverFor(*this, context, workspace);
     for (const ConstTileRef &ref : workspace.placedTiles(true)) {
         const Tile &tile = *ref.tile;
-        WindowState state = buildWindowState(tile, workspace, context, ref.pos, targets.value(tile.id(), ref.pos));
+        WindowState state = buildWindowState(tile, workspace, context, ref.pos, targets.value(tile.id(), ref.pos), ring);
         state.visible = context.visible && ref.visible;
         const TileIndex index = indices.value(tile.id());
         state.columnIndex = index.column;
@@ -344,55 +324,30 @@ QList<WorkspaceState> Engine::workspaceStates() const
     return states;
 }
 
-QList<OutputState> Engine::outputStates() const
+std::optional<FocusReach> Engine::focusReach(const QString &output) const
 {
-    QList<OutputState> states;
-    for (const Monitor &monitor : d->monitors) {
-        OutputState state;
-        state.name = monitor.outputName();
-        state.transitionProgress
-            = d->usesWorkspaceMotion(monitor) ? monitor.transitionProgress() : static_cast<double>(monitor.activeWorkspaceIndex());
-        const Config::InsertHint &hint = monitor.options()->layout.insertHint;
-        state.dropHintPaint = {hint.paint.source, hint.paint.color, hint.paint.gradient};
-        state.backgroundColor = monitor.activeWorkspace().options()->layout.backgroundColor;
-        state.dropHint = d->dropHintRect(monitor);
-        states.append(state);
-    }
-    return states;
-}
-
-std::optional<QRectF> Engine::Private::dropHintRect(const Monitor &monitor) const
-{
-    if (!monitor.dropHint || !monitor.options()->layout.insertHint.enabled) {
+    const auto monitor = std::ranges::find_if(d->monitors, [&output](const Monitor &each) { return each.outputName() == output; });
+    if (monitor == d->monitors.cend()) {
         return std::nullopt;
     }
-    const DropHint &hint = *monitor.dropHint;
-    if (!hint.workspace.existing) {
-        return std::nullopt;
+    const Workspace &workspace = monitor->activeWorkspace();
+    const ColumnStrip &strip = workspace.scrolling();
+    FocusReach reach;
+    reach.focused = workspace.activeWindow();
+    for (const Column &column : strip.columns()) {
+        QList<WindowId> &ids = reach.columns.emplaceBack();
+        std::ranges::transform(column.tiles, std::back_inserter(ids), &Tile::id);
+        reach.activeTiles.append(static_cast<qsizetype>(column.activeTileIndex));
     }
-    const auto idx = monitor.indexOfWorkspace(hint.workspace.id);
-    if (!idx) {
-        return std::nullopt;
-    }
-    const auto area = monitor.workspaces()[*idx].dropSlotRect(hint.position);
-    if (!area) {
-        return std::nullopt;
-    }
-    const std::vector<double> offsets = workspaceRenderOffsets(monitor);
-    return area->translated(originOf(monitor.outputName()) + QPointF(0.0, offsets[*idx]));
-}
-
-std::optional<WindowId> Engine::focusedWindow() const
-{
-    return d->focused;
-}
-
-std::optional<WindowId> Engine::movingWindow() const
-{
-    if (!d->windowDrag || !d->windowDrag->moving) {
-        return std::nullopt;
-    }
-    return d->windowDrag->window;
+    reach.activeColumn = static_cast<qsizetype>(strip.activeColumnIndex());
+    reach.wrapsColumns = strip.wrapPeriod() > 0.0;
+    const std::size_t active = monitor->activeWorkspaceIndex();
+    const auto activeOf = [&monitor, active](std::size_t index) {
+        return index == active ? std::optional<WindowId>() : monitor->workspaces()[index].activeWindow();
+    };
+    reach.above = activeOf(monitor->workspaceAbove());
+    reach.below = activeOf(monitor->workspaceBelow());
+    return reach;
 }
 
 }

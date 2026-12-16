@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+source "$WIDGETS_DIR/foreignkeys.sh"
+
 BIN_DIR="$HOME/.local/bin"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 USER_UNITS="$CONFIG_HOME/systemd/user"
@@ -120,7 +122,7 @@ stage_lib_into() {
     cp "$WIDGETS_DIR/shared/"*.qml "$lib/"
     local extra
     for extra in "$@"; do
-        cp -r "$extra/." "$lib/"
+        cp -R "$extra/." "$lib/"
     done
 }
 
@@ -131,7 +133,7 @@ stage_lib() {
 }
 
 stage_kontrol_panel() {
-    cp -r "$WIDGETS_DIR/portals/shared/launcher/." "$KONTROL_PANEL_DIR/"
+    cp -R "$WIDGETS_DIR/portals/shared/launcher/." "$KONTROL_PANEL_DIR/"
     stage_lib_into "$KONTROL_PANEL_DIR/lib" "$WIDGETS_DIR/portals/shared/lib"
 }
 
@@ -213,32 +215,6 @@ prepare_kontrol_panel() {
     chmod 0600 "$CONFIG_HOME/Plasma-App-Portal/config.json"
 }
 
-kglobalaccel() {
-    busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel "$@"
-}
-
-release_foreign_keys() {
-    local state="$1" taken="$2" reply codes kept=() code
-    shift 2
-    reply=$(kglobalaccel shortcut as 4 "$@")
-    mkdir -p "$(dirname "$state")"
-    printf '%s\n' "$reply" >"$state"
-    read -r -a codes <<<"${reply#ai }"
-    for code in "${codes[@]:1}"; do
-        [[ " $taken " == *" $code "* ]] || kept+=("$code")
-    done
-    kglobalaccel setForeignShortcut asai 4 "$@" "${#kept[@]}" "${kept[@]}" >/dev/null
-}
-
-give_back_foreign_keys() {
-    local state="$1" codes
-    shift
-    [[ -f $state ]] || return 0
-    read -r -a codes <<<"$(sed 's/^ai //' "$state")"
-    kglobalaccel setForeignShortcut asai 4 "$@" "${codes[@]}" >/dev/null 2>&1 || true
-    rm -f "${state:?}"
-}
-
 take_launcher_keys() {
     [[ -e $LAUNCHER_KEYS_STATE ]] && return 0
     release_foreign_keys "$LAUNCHER_KEYS_STATE" "${KONTROL_PANEL_KEYS[*]}" "${PLASMA_LAUNCHER_ACTION[@]}"
@@ -270,7 +246,7 @@ install_plasmoid() {
     id=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['KPlugin']['Id'])" "$1/metadata.json")
     local installed="${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids/$id"
     if [[ $id == *.overlay && ${RESTART_PLASMA:-true} == false && -d $installed ]]; then
-        cp -r "$1/." "$installed/"
+        cp -R "$1/." "$installed/"
         say "  updated $id in place"
     elif kpackagetool6 -t Plasma/Applet -u "$1" >/dev/null 2>&1; then
         say "  upgraded $id"
@@ -287,9 +263,19 @@ copy_panel_ui() {
     cp "$source/contents/ui/"*.qml "$target/contents/ui/"
     local name
     for name in "$@"; do
-        cp -r "$source/contents/ui/$name" "$target/contents/ui/"
+        cp -R "$source/contents/ui/$name" "$target/contents/ui/"
     done
     cp "$source/contents/config/main.xml" "$source/contents/config/config.qml" "$target/contents/config/"
+}
+
+install_kontrol_panel_plasmoid() {
+    local plasmoid="$WIDGETS_DIR/portals/plasmoids/org.devl0rd.portal.launcher"
+    find "$plasmoid/contents/ui" -mindepth 1 -maxdepth 1 ! -name main.qml ! -name configButton.qml -exec rm -rf {} +
+    install_plasmoid "$plasmoid"
+}
+
+remove_kontrol_panel_plasmoid() {
+    kpackagetool6 -t Plasma/Applet -r org.devl0rd.portal.launcher >/dev/null 2>&1 && say "  removed org.devl0rd.portal.launcher" || true
 }
 
 install_plasmoids() {
@@ -322,10 +308,15 @@ install_plasmoids() {
         org.devl0rd.portal)
             stage_lib "$plasmoid" "$root/portals/shared/lib"
             rm -rf "$plasmoid/contents/ui/pages" "$plasmoid/contents/ui/search" "$plasmoid/contents/ui/shortcuts" "$plasmoid/contents/ui/settings"
-            cp -r "$root/portals/shared/launcher/." "$plasmoid/contents/ui/"
+            cp -R "$root/portals/shared/launcher/." "$plasmoid/contents/ui/"
             ;;
         org.devl0rd.portal.launcher)
-            find "$plasmoid/contents/ui" -mindepth 1 -maxdepth 1 ! -name main.qml ! -name configButton.qml -exec rm -rf {} +
+            if $KONTROL_PANEL; then
+                install_kontrol_panel_plasmoid
+            else
+                remove_kontrol_panel_plasmoid
+            fi
+            continue
             ;;
         *)
             stage_lib "$plasmoid" "$root/portals/shared/lib"
@@ -384,7 +375,10 @@ take_over_launcher_and_restart() {
     systemctl --user stop "$PLASMA_SERVICE"
     trap start_plasma EXIT
     python3 "$WIDGETS_DIR/service/overlay-hosts" install "$CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc"
-    if [[ ! -e $LAUNCHER_SET_UP ]]; then
+    if ! $KONTROL_PANEL; then
+        python3 "$WIDGETS_DIR/service/panel-launcher" uninstall "$CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc"
+        rm -f "$LAUNCHER_SET_UP"
+    elif [[ ! -e $LAUNCHER_SET_UP ]]; then
         python3 "$WIDGETS_DIR/service/panel-launcher" install "$CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc"
         mkdir -p "$(dirname "$LAUNCHER_SET_UP")"
         touch "$LAUNCHER_SET_UP"

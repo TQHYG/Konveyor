@@ -4,10 +4,12 @@
 #include "kwin/windowregistry.h"
 
 #include <core/output.h>
+#include <main.h>
 #include <virtualdesktops.h>
 #include <window.h>
 #include <workspace.h>
 
+#include <QDebug>
 #include <QMap>
 #include <QScopedValueRollback>
 
@@ -73,7 +75,9 @@ DesktopSync::~DesktopSync()
             desktop->setName(it.value());
         }
     }
-    restoreDesktops();
+    if (!KWin::kwinApp()->isTerminating()) {
+        restoreDesktops();
+    }
     manager()->setPerOutputVirtualDesktops(m_previousPerOutput);
     manager()->setRows(m_previousRows);
 }
@@ -97,6 +101,11 @@ void DesktopSync::restoreDesktops()
     while (manager()->desktops().size() > std::max<qsizetype>(m_previousDesktops.size(), 1)) {
         manager()->removeVirtualDesktop(manager()->desktops().constLast());
     }
+}
+
+int DesktopSync::maximum()
+{
+    return static_cast<int>(KWin::VirtualDesktopManager::maximum());
 }
 
 void DesktopSync::start()
@@ -131,8 +140,16 @@ void DesktopSync::apply(const QList<Layout::WorkspaceState> &workspaces, const Q
 void DesktopSync::growDesktops(int count)
 {
     while (static_cast<int>(manager()->count()) < count) {
-        manager()->createVirtualDesktop(manager()->count());
+        if (!manager()->createVirtualDesktop(manager()->count())) {
+            if (m_reportedShortfall != count) {
+                m_reportedShortfall = count;
+                qWarning() << "konveyor: the layout wants" << count << "workspaces but KWin could only create" << manager()->count()
+                           << "(its maximum is" << maximum() << ")";
+            }
+            return;
+        }
     }
+    m_reportedShortfall = 0;
 }
 
 void DesktopSync::shrinkDesktops(int count)
@@ -177,6 +194,7 @@ void DesktopSync::applyCurrentDesktops(const QList<Layout::WorkspaceState> &work
         KWin::LogicalOutput *output = m_outputs.outputNamed(workspace.output);
         KWin::VirtualDesktop *desktop = desktopAt(workspace.index);
         if (output && desktop && manager()->currentDesktop(output) != desktop) {
+            Q_EMIT aboutToSwitch(workspace.output);
             manager()->setCurrent(desktop, output);
         }
     }

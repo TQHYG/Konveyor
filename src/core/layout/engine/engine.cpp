@@ -50,9 +50,15 @@ void Engine::setNativeDesktopPresentation(bool enabled)
     d->nativeDesktopPresentation = enabled;
 }
 
+void Engine::setMaxWorkspaces(int count)
+{
+    d->maxWorkspaces = count;
+    d->applyOptions();
+}
+
 bool Engine::Private::usesWorkspaceMotion(const Monitor &monitor) const
 {
-    return !nativeDesktopPresentation || monitor.isWorkspaceGesture();
+    return !nativeDesktopPresentation || monitor.isWorkspaceTransitioning();
 }
 
 std::vector<double> Engine::Private::workspaceRenderOffsets(const Monitor &monitor) const
@@ -142,7 +148,6 @@ void Engine::addOutput(const OutputInfo &output)
 
     d->monitors.emplace_back(
         area, std::move(taken), toActivate, d->clock, d->options, layoutForOutput(d->config, output.name, output.geometry.size()));
-    d->monitors.back().overviewOpen = d->overviewOpen;
     d->refresh();
 }
 
@@ -177,7 +182,9 @@ void Engine::removeOutput(const QString &name)
         return;
     }
     const bool draggedHere = d->windowDrag && d->windowDrag->output.compare(name, Qt::CaseInsensitive) == 0;
-    if (d->windowDrag && d->monitors.size() == 1) {
+    if (draggedHere && d->windowDrag->canvas) {
+        d->windowDrag.reset();
+    } else if (d->windowDrag && d->monitors.size() == 1) {
         d->interactiveMoveFinish();
     }
     d->lastActiveWorkspace.insert(name, d->monitors[*idx].activeWorkspace().id());
@@ -218,33 +225,45 @@ void Engine::focusWorkspace(const QString &output, int index)
     if (!idx || index < 1) {
         return;
     }
-    d->monitors[*idx].switchWorkspace(static_cast<std::size_t>(index - 1));
+    d->monitors[*idx].activateWorkspaceInstant(static_cast<std::size_t>(index - 1));
     d->activeMonitorIndex = *idx;
     d->refresh();
 }
 
-bool Engine::isOverviewOpen() const
+void Engine::focusWindow(WindowId id)
 {
-    return d->overviewOpen;
+    qCInfo(lcKonveyor) << "konveyor: layout focusing window" << id;
+    if (d->focusWindow(id)) {
+        d->refresh();
+    }
 }
 
-void Engine::setOverviewOpen(bool open)
+void Engine::moveWorkspace(const QString &output, int index, int toIndex)
 {
-    if (d->overviewOpen == open) {
+    qCInfo(lcKonveyor) << "konveyor: moving workspace" << index << "to" << toIndex << "on" << output;
+    const auto idx = d->monitorIndexByName(output);
+    const std::size_t count = idx ? d->monitors[*idx].workspaces().size() : 0;
+    if (!idx || index < 1 || toIndex < 1 || static_cast<std::size_t>(index) > count || static_cast<std::size_t>(toIndex) > count) {
+        qCWarning(lcKonveyor) << "konveyor: there is no workspace" << index << "or slot" << toIndex << "to move it to on" << output;
         return;
     }
-    d->setOverviewState(open);
-    if (d->hooks.setOverviewOpen) {
-        d->hooks.setOverviewOpen(open);
-    }
+    d->monitors[*idx].moveWorkspaceToIndex(static_cast<std::size_t>(index - 1), static_cast<std::size_t>(toIndex - 1));
+    d->announcedFocus.reset();
+    d->refresh();
 }
 
-void Engine::Private::setOverviewState(bool open)
+bool Engine::isWorkspaceTransitioning() const
 {
-    overviewOpen = open;
-    for (Monitor &monitor : monitors) {
-        monitor.overviewOpen = open;
+    return std::ranges::any_of(d->monitors, &Monitor::isWorkspaceTransitioning);
+}
+
+void Engine::Private::requestOverview(OverviewRequest request)
+{
+    if (!hooks.requestOverview) {
+        qCWarning(lcKonveyor) << "konveyor: the overview request was dropped: no overview hook is installed";
+        return;
     }
+    hooks.requestOverview(request);
 }
 
 void Engine::tickAnimations()
@@ -276,7 +295,9 @@ QString monitorProfileName(const Config::Config &config, const OutputArea &area)
 
 void Engine::Private::applyOptions()
 {
-    options = makeOptions(optionsFromConfig(config));
+    Options resolved = optionsFromConfig(config);
+    resolved.maxWorkspaces = maxWorkspaces;
+    options = makeOptions(std::move(resolved));
     clock.applyConfig(config.animations);
     for (Monitor &monitor : monitors) {
         monitor.setLayoutOverride(layoutForOutput(config, monitor.outputName(), monitor.area().viewSize));

@@ -62,6 +62,36 @@ def queries(checks):
         checks.expect(cli("msg", request).returncode == 0, f"konveyor msg {request} succeeds")
 
 
+TRACE_FRAME_KEYS = ["claimed", "cpu_us", "kde_target", "kde_zoom_active", "phase", "t", "time_ms", "trace_us", "u", "view", "windows", "z"]
+
+
+def zoom_trace_debug(on):
+    return konveyor("Action", json.dumps({"debug": "zoom-trace", "on": on}))
+
+
+def overview_queries(checks):
+    status = json.loads(konveyor("OverviewStatus"))
+    checks.equal(sorted(status), ["enabled", "hints", "hints_shown", "kde_overview", "kde_zoom", "opengl"], "OverviewStatus names its six facts")
+    checks.equal(status["hints"], {}, "OverviewStatus lists no window hints while none are shown")
+    checks.expect(
+        all(isinstance(status[key], bool) for key in ("enabled", "hints_shown", "kde_overview", "kde_zoom", "opengl")),
+        f"OverviewStatus answers its flags with booleans ({status})",
+    )
+    checks.equal(json.loads(konveyor("ZoomTrace")), {"recording": False, "frames": [], "zoom_paused": False}, "ZoomTrace before recording is empty and the zoom runs")
+    checks.equal(zoom_trace_debug(True), "", "the zoom-trace debug action starts recording")
+    activate("A")
+    activate("B")
+    checks.expect(wait_for(lambda: len(json.loads(konveyor("ZoomTrace"))["frames"]) > 0), "ZoomTrace records painted frames")
+    trace = json.loads(konveyor("ZoomTrace"))
+    checks.equal(trace["recording"], True, "ZoomTrace reports that it is recording")
+    first = trace["frames"][0]
+    checks.equal(sorted(first), TRACE_FRAME_KEYS, f"a ZoomTrace frame has its fields ({first})")
+    checks.expect(isinstance(first["cpu_us"], (int, float)) and first["trace_us"] >= 0, f"a ZoomTrace frame counts Konveyor's cpu time apart from the trace's own ({first})")
+    checks.expect(isinstance(first["windows"], list), "a ZoomTrace frame lists its painted windows")
+    checks.equal(zoom_trace_debug(False), "", "the zoom-trace debug action stops recording")
+    checks.equal(json.loads(konveyor("ZoomTrace"))["recording"], False, "ZoomTrace reports that recording stopped")
+
+
 def widths():
     return {window["title"]: round(window["layout"]["tile_size"][0]) for window in json.loads(konveyor("Windows"))}
 
@@ -231,6 +261,32 @@ def app_rules(checks):
     checks.expect(konveyor("AppRules", json.dumps({"id": 99999})) == "null", "AppRules of a window that does not exist")
 
 
+def set_config(checks):
+    before = config_path().read_text()
+    ok = {"config": [{"op": "setValue", "path": "layout/gaps", "args": [11]}]}
+    checks.equal(konveyor("SetConfig", json.dumps(ok)), "", "SetConfig applies a valid batch")
+    checks.expect("gaps 11" in config_path().read_text(), "SetConfig writes the value to config.kdl")
+    bad = {"config": [{"op": "setValue", "path": "layout/gaps", "args": [12]}, {"op": "explode"}]}
+    checks.expect(konveyor("SetConfig", json.dumps(bad)) != "", "SetConfig refuses an unknown operation")
+    checks.expect("gaps 12" not in config_path().read_text(), "a refused batch leaves config.kdl untouched")
+    mixed = {"config": [{"op": "setValue", "path": "layout/gaps", "args": [13]}], "taskbar": {"noSuchKey": 1}}
+    checks.expect(konveyor("SetConfig", json.dumps(mixed)) != "", "SetConfig refuses an unknown taskbar key")
+    checks.expect("gaps 13" not in config_path().read_text(), "a bad taskbar key leaves config.kdl untouched")
+    checks.equal(konveyor("SetConfig", json.dumps({"taskbar": {"showApps": True}})), "", "SetConfig takes a taskbar-only batch")
+    for text in ("not json", "[1, 2]"):
+        checks.expect(konveyor("SetConfig", text).startswith("Invalid settings JSON"), f"SetConfig refuses {text!r} as settings JSON")
+    folder = config_path().parent
+    folder.chmod(0o555)
+    try:
+        refused = konveyor("SetConfig", json.dumps({"taskbar": {"showApps": False}}))
+    finally:
+        folder.chmod(0o755)
+    checks.expect(refused.startswith("The config was written but the taskbar settings were not"), f"SetConfig reports a taskbar settings file it cannot write ({refused!r})")
+    restore = {"config": [{"op": "setValue", "path": "layout/gaps", "args": [8]}]}
+    konveyor("SetConfig", json.dumps(restore))
+    checks.expect(before.rstrip() != "", "config.kdl exists")
+
+
 def answers():
     return subprocess.run(["qdbus6", "org.kde.Konveyor", "/Konveyor", "org.kde.Konveyor.Version"], capture_output=True).returncode == 0
 
@@ -246,8 +302,8 @@ def versioned_reinstall(checks):
 
 
 def main():
-    Checks().run(version, queries, focused_window, actions, layout_changes, load_config_file, reload_invalid, multitouch, modifiers_held,
-                 taskbar_item_requests, app_rules, versioned_reinstall)
+    Checks().run(version, queries, overview_queries, focused_window, actions, layout_changes, load_config_file, reload_invalid, multitouch, modifiers_held,
+                 taskbar_item_requests, app_rules, set_config, versioned_reinstall)
 
 
 if __name__ == "__main__":

@@ -66,12 +66,12 @@ void KonveyorEffect::installInputFilter()
                 d->dbus->setModifiersHeld(super, alt);
             }
         },
-        [this](int key, bool pressed, Qt::KeyboardModifiers modifiers) { return handlePeekKey(key, pressed, modifiers); },
-        [this](bool used) { return handlePeekPointer(used); },
+        [this](int key, bool pressed, Qt::KeyboardModifiers modifiers) { return handleMetaKey(key, pressed, modifiers); },
+        [this](bool used) { return handleMetaPointer(used); },
     });
     d->axisInput = std::make_unique<AxisFilter>(pointerBind);
     d->dragMotion = std::make_unique<DragMotionFilter>([this](const QPointF &position, qint64 timestampMs) {
-        if (!d->peekKey.isPeeking()) {
+        if (!d->metaHold.isPeeking()) {
             changeEngine().dataDragEdgeScroll(outputNameAt(position), position, timestampMs);
         }
     });
@@ -115,6 +115,7 @@ void KonveyorEffect::connectRegistries()
     connectWindowState();
     connectOutputs();
     connectDragAndDrop();
+    connectCornerCuts();
 }
 
 void KonveyorEffect::connectWindowLifecycle()
@@ -149,7 +150,8 @@ void KonveyorEffect::connectWindowLifecycle()
         d->homeOutputs.remove(id);
     });
     connect(&d->windows, &WindowRegistry::windowHiding, this, [this](Layout::WindowId id, KWin::Window *window) {
-        if (const std::optional<Layout::RestorePlacement> placement = readEngine().placementOf(id)) {
+        if (std::optional<Layout::RestorePlacement> placement = readEngine().placementOf(id)) {
+            placement->revivesWorkspace = !window->isOnCurrentActivity();
             rememberHiddenPlacement(window, *placement);
         }
     });
@@ -236,11 +238,11 @@ void KonveyorEffect::connectDragAndDrop()
     connect(seat, &KWin::SeatInterface::dragStarted, this, [this] { changeEngine().beginDataDrag(); });
     connect(seat, &KWin::SeatInterface::dragEnded, this, [this] {
         changeEngine().endDataDrag();
-        runPeekStep(d->peekKey.dragEnded());
+        runMetaHoldStep(d->metaHold.dragEnded());
     });
     connect(KWin::waylandServer(), &KWin::WaylandServer::lockStateChanged, this, [this] {
         if (KWin::waylandServer()->isScreenLocked()) {
-            runPeekStep(d->peekKey.reset());
+            runMetaHoldStep(d->metaHold.reset());
         }
     });
 }

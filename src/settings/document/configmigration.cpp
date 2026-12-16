@@ -4,6 +4,7 @@
 #include "document/borderdefaults.h"
 #include "document/configdocument.h"
 #include "document/nodecodec.h"
+#include "document/overviewdefaults.h"
 
 #include <algorithm>
 
@@ -45,17 +46,47 @@ ConfigMigration replaceBinds(const QString &id, const QStringList &keys, const Q
             }};
 }
 
+const QStringList &pinchPaths()
+{
+    static const QStringList paths {QStringLiteral("gestures/touchpad/pinch"), QStringLiteral("gestures/touchscreen/pinch")};
+    return paths;
+}
+
+std::expected<QString, QString> migratePinchZoom(const QString &text, const QString &, const QString &)
+{
+    ConfigDocument document(text);
+    for (const QString &path : pinchPaths()) {
+        const Kdl::Node *pinch = document.find(path);
+        if (!pinch || pinch->arguments.size() != 1) {
+            continue;
+        }
+        const auto *action = std::get_if<QString>(&pinch->arguments.first().data);
+        if (!action || *action != QStringLiteral("toggle-overview")) {
+            continue;
+        }
+        QVariantMap node = nodeToVariant(*pinch);
+        node.insert(QStringLiteral("args"), QVariantList {QStringLiteral("zoom")});
+        if (const auto edited = document.setNode(path, node); !edited) {
+            return std::unexpected(edited.error());
+        }
+    }
+    return document.text();
+}
+
 }
 
 const QList<ConfigMigration> &configMigrations()
 {
     static const QList<ConfigMigration> migrations {
+        {QStringLiteral("overview-canvas"), {QStringLiteral("overview/backdrop-dim")}, migrateOverviewCanvas},
+        {QStringLiteral("pinch-zoom"), pinchPaths(), migratePinchZoom},
         {QStringLiteral("heat-layers"), {QStringLiteral("border-style")}, migrateHeatLayers},
         addBinds(QStringLiteral("focus-column-binds"), numbered(QStringLiteral("Super+Alt+"))),
         replaceBinds(QStringLiteral("taskbar-item-binds"), numbered(QStringLiteral("Super+Alt+")), QStringLiteral("focus-column")),
         replaceBinds(QStringLiteral("fullscreen-window-bind"), {QStringLiteral("Mod+F")}, QStringLiteral("cycle-window-expansion")),
         {QStringLiteral("animated-border-defaults"), {QStringLiteral("border-style")}, migrateBorderDefaults},
         {QStringLiteral("focus-effects"), {QStringLiteral("border-style")}, migrateFocusEffects},
+        addBinds(QStringLiteral("overview-bind"), {QStringLiteral("Mod+W")}),
     };
     return migrations;
 }

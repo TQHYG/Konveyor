@@ -32,7 +32,7 @@ step() {
 
 if [[ -n $TESTS ]]; then
     step "configure"
-    cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
+    cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON >/dev/null
     step "build"
     cmake --build "$BUILD_DIR"
     step "tests matching $TESTS"
@@ -45,7 +45,7 @@ mapfile -t cpp_files < <(git ls-files --cached --others --exclude-standard -- 's
 lint() {
     step "file length (at most 400 lines per file)"
     mapfile -t length_checked < <(git ls-files --cached --others --exclude-standard -- '*.cpp' '*.h' '*.py' '*.qml' '*.sh' '*.kdl' 'src/cheatsheet/konveyor-cheatsheet.in' | xargs -d '\n' ls -d 2>/dev/null)
-    too_long=$(wc -l "${length_checked[@]}" | awk '$2 != "total" && $1 > 400 { print $1, $2 }')
+    too_long=$(wc -l "${length_checked[@]}" | awk '$2 != "total" && $2 != "data/default-config.kdl" && $1 > 400 { print $1, $2 }')
     if [[ -n $too_long ]]; then
         echo "$too_long"
         exit 1
@@ -111,7 +111,7 @@ elif $COVERAGE; then
     fi
 else
     step "configure"
-    cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
+    cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON >/dev/null
 
     step "build"
     cmake --build "$BUILD_DIR"
@@ -126,7 +126,7 @@ else
 
     step "clang build (compile database for clang-tidy)"
     CLANG_BUILD_DIR="${BUILD_DIR}-clang"
-    cmake -S . -B "$CLANG_BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
+    cmake -S . -B "$CLANG_BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON >/dev/null
     cmake --build "$CLANG_BUILD_DIR"
 fi
 

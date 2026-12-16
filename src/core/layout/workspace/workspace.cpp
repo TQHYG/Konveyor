@@ -43,6 +43,11 @@ Workspace::Workspace(
     resolveHomeByConnector();
 }
 
+WorkspaceId Workspace::reserveId()
+{
+    return s_nextWorkspaceId++;
+}
+
 void Workspace::applyOptions()
 {
     m_options = resolveOptions(m_globalOptions, m_layoutOverride, m_area.scale);
@@ -359,6 +364,21 @@ std::optional<WindowHit> Workspace::windowUnder(QPointF pos) const
 DropSlot Workspace::tiledDropSlotAt(QPointF pos, std::optional<Config::ColumnPosition> movingPin) const
 {
     return m_strip.dropSlotAt(pos, movingPin);
+}
+
+std::optional<DropSlot> Workspace::canvasDropSlotAt(QPointF pos, WindowId dragged, std::optional<Config::ColumnPosition> movingPin) const
+{
+    return m_strip.canvasDropSlotAt(pos, dragged, movingPin);
+}
+
+CanvasAnchor Workspace::canvasAnchor(DropSlot slot, WindowId dragged) const
+{
+    return m_strip.canvasAnchor(slot, dragged);
+}
+
+DropSlot Workspace::canvasSlot(CanvasAnchor anchor) const
+{
+    return m_strip.canvasSlot(anchor);
 }
 
 std::optional<QRectF> Workspace::dropSlotRect(DropSlot position) const

@@ -98,6 +98,7 @@ struct DecorationState
     double width = 0;
     ResolvedPaint paint;
     QString style;
+    double opacity = 1.0;
     bool operator==(const DecorationState &) const = default;
 };
 
@@ -152,9 +153,17 @@ struct WindowState
     bool operator==(const WindowState &) const = default;
 };
 
+struct WorkspaceSlot
+{
+    QString output;
+    std::size_t index = 0;
+};
+
 struct RestorePlacement
 {
     WorkspaceId workspace = 0;
+    std::optional<WorkspaceSlot> slot;
+    bool revivesWorkspace = false;
     bool isFloating = false;
     bool coversLockedOutput = false;
     bool returnsToFloating = false;
@@ -210,13 +219,85 @@ struct ActionResult
     QString error;
 };
 
+enum class OverviewRequest
+{
+    Open,
+    Close,
+    Toggle
+};
+
+struct StackWindow
+{
+    WindowId id = 0;
+    QRectF frame;
+    bool floating = false;
+    bool sticky = false;
+    bool operator==(const StackWindow &) const = default;
+};
+
+struct StackWorkspace
+{
+    WorkspaceId id = 0;
+    int index = 0;
+    QString name;
+    bool isActive = false;
+    bool isEmpty = true;
+    QList<StackWindow> windows;
+    bool operator==(const StackWorkspace &) const = default;
+};
+
+struct StackDropHint
+{
+    int row = 0;
+    QRectF frame;
+    bool operator==(const StackDropHint &) const = default;
+};
+
+struct StackDrag
+{
+    int row = 0;
+    StackWindow window;
+    bool operator==(const StackDrag &) const = default;
+};
+
+struct WorkspaceStack
+{
+    QString output;
+    QRectF geometry;
+    QRectF workArea;
+    QRectF tileArea;
+    double gap = 0;
+    double position = 0;
+    int activeIndex = 0;
+    QList<StackWorkspace> workspaces;
+    std::optional<StackDropHint> dropHint;
+    std::optional<StackDrag> dragged;
+    bool operator==(const WorkspaceStack &) const = default;
+};
+
+struct FocusReach
+{
+    std::optional<WindowId> focused;
+    QList<QList<WindowId>> columns;
+    QList<qsizetype> activeTiles;
+    qsizetype activeColumn = 0;
+    bool wrapsColumns = false;
+    std::optional<WindowId> above;
+    std::optional<WindowId> below;
+    bool operator==(const FocusReach &) const = default;
+};
+
+struct WindowDragOptions
+{
+    bool canvas = false;
+};
+
 struct Hooks
 {
     std::function<void(WindowId)> closeWindow;
     std::function<void(const QString &)> spawn;
     std::function<void(const QString &, const QStringList &)> runWidgetTool;
-    std::function<void()> toggleOverview;
-    std::function<void(bool)> setOverviewOpen;
+    std::function<void(OverviewRequest)> requestOverview;
     std::function<void(const QString &)> compositorAction;
     std::function<void(quint64)> focusTaskbarItem;
     std::function<void(WindowId)> focusWindow;
@@ -233,6 +314,7 @@ public:
 
     void setConfig(const Config::Config &config);
     void setNativeDesktopPresentation(bool enabled);
+    void setMaxWorkspaces(int count);
 
     void addOutput(const OutputInfo &output);
     void updateOutput(const OutputInfo &output);
@@ -250,6 +332,7 @@ public:
     void setFloatingFrame(WindowId id, const QRectF &frame);
     void moveFloatingWindowToOutput(WindowId id, const QString &output);
     void activateWindow(WindowId id);
+    void focusWindow(WindowId id);
     void setLayoutFocused(bool focused);
     void setWindowFullscreen(WindowId id, bool fullscreen);
     void toggleWindowFillWidth(WindowId id);
@@ -267,11 +350,13 @@ public:
     void updateWorkspaceSwipe(double delta, qint64 timestampMs, bool isTouchpad);
     void endWorkspaceSwipe(std::optional<bool> isTouchpad);
 
-    bool beginWindowDrag(WindowId id, const QPointF &pointer);
+    bool beginWindowDrag(WindowId id, const QPointF &pointer, const WindowDragOptions &options = {});
     void updateWindowDrag(const QPointF &pointer, const QString &output);
+    void setWindowDragWorkspace(std::optional<WorkspaceId> workspace);
     bool toggleWindowDragFloating();
     void endWindowDrag();
     void cancelWindowDrag();
+    void releaseCanvasViews();
     bool beginResize(WindowId id, quint8 edges);
     void updateResize(const QPointF &delta);
     void endResize();
@@ -281,11 +366,14 @@ public:
 
     void tickAnimations();
     bool isAnimating() const;
+    bool isWorkspaceTransitioning() const;
 
     QList<WindowState> windowStates() const;
     std::optional<WindowState> windowState(WindowId id) const;
     QList<WorkspaceState> workspaceStates() const;
     QList<OutputViewState> outputViewStates() const;
+    QList<WorkspaceStack> workspaceStacks() const;
+    std::optional<FocusReach> focusReach(const QString &output) const;
     QList<OutputState> outputStates() const;
     std::optional<WindowId> focusedWindow() const;
     std::optional<WindowId> movingWindow() const;
@@ -293,12 +381,11 @@ public:
     std::optional<WindowHit> hitAt(const QPointF &globalPos) const;
 
     void focusWorkspace(const QString &output, int index);
+    void moveWorkspace(const QString &output, int index, int toIndex);
     void setWindowMemory(const WindowMemory &memory);
     const WindowMemory &windowMemory() const;
-    bool isOverviewOpen() const;
     Anim::Duration timeUntilStartupEnds() const;
     void refreshRules();
-    void setOverviewOpen(bool open);
 
     struct Private;
 

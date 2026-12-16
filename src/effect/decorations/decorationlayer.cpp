@@ -1,6 +1,7 @@
 #include "decorations/decorationlayer.h"
 
 #include "decorations/accentcolor.h"
+#include "decorations/cornercut.h"
 
 #include <scene/borderoutline.h>
 #include <scene/borderradius.h>
@@ -51,7 +52,7 @@ void DecorationLayer::update(KWin::Window *window, const Layout::WindowState &st
     decorations.window = window;
     const QRectF frame = window->frameGeometry();
     const double borderInset = state.border.enabled ? state.border.width : 0.0;
-    const OutlineRequest request {frame, 0.0, radiusFor(window, state.cornerRadius), workspaceView, scale};
+    const OutlineRequest request {frame, 0.0, radiusFor(window, &state), workspaceView, scale};
     updatePart({StyledBorders::Part::Border, decorations.border, window, request}, state.border, state);
     updatePart({StyledBorders::Part::FocusRing, decorations.focusRing, window, {frame, borderInset, request.radius, workspaceView, scale}},
         state.focusRing, state);
@@ -68,7 +69,8 @@ void DecorationLayer::updatePart(const PartRequest &request, const Layout::Decor
     Placement placement = outline(request.outline, decoration, state);
     const Config::BorderStyle *style = placement.visible ? m_styled.styleNamed(decoration.style) : nullptr;
     if (style) {
-        m_styled.place(state.id, request.window, request.part, {style, request.outline.inset, decoration.width, request.outline.radius});
+        m_styled.place(state.id, request.window, request.part,
+            {style, request.outline.inset, decoration.width, request.outline.radius, decoration.opacity});
         placement.visible = false;
     } else {
         m_styled.hide(state.id, request.part);
@@ -114,7 +116,7 @@ void DecorationLayer::syncEventEffects(
     windows.reserve(states.size());
     for (const Layout::WindowState &state : states) {
         if (KWin::Window *window = windowOf(state.id); window && window->windowItem()) {
-            windows.append({window, &state, radiusFor(window, state.cornerRadius)});
+            windows.append({window, &state, radiusFor(window, &state)});
         }
     }
     m_events.sync(windows);
@@ -159,10 +161,10 @@ void DecorationLayer::remove(Layout::WindowId id)
     }
 }
 
-Config::CornerRadius DecorationLayer::radiusFor(KWin::Window *window, const std::optional<Config::CornerRadius> &fromRules)
+Config::CornerRadius DecorationLayer::radiusFor(KWin::Window *window, const Layout::WindowState *state)
 {
-    if (fromRules) {
-        return *fromRules;
+    if (state && state->cornerRadius && (!window->isDecorated() || CornerCut::wanted(window, *state))) {
+        return *state->cornerRadius;
     }
     const KWin::BorderRadius radius = window->borderRadius();
     return {radius.topLeft(), radius.topRight(), radius.bottomRight(), radius.bottomLeft()};
@@ -210,6 +212,7 @@ void DecorationLayer::applyOutlined(Slot &slot, KWin::Item *parent, const Placem
     if (slot.outline->innerRect() != placement.innerRect) {
         slot.outline->setInnerRect(placement.innerRect);
     }
+    slot.outline->setOpacity(placement.opacity);
 }
 
 void DecorationLayer::applyImage(Slot &slot, KWin::Item *parent, const Placement &placement)
@@ -225,6 +228,7 @@ void DecorationLayer::applyImage(Slot &slot, KWin::Item *parent, const Placement
         slot.item->setSize(placement.spec.size);
     }
     slot.item->setPosition(placement.position);
+    slot.item->setOpacity(placement.opacity);
 }
 
 DecorationLayer::Placement DecorationLayer::outline(
@@ -243,6 +247,7 @@ DecorationLayer::Placement DecorationLayer::outline(
     placement.spec.outerRadius = expandRadius(request.radius, offset);
     placement.spec.scale = request.scale;
     placement.thickness = decoration.width;
+    placement.opacity = decoration.opacity;
     placement.innerRect
         = QRectF(-request.inset, -request.inset, request.frame.width() + request.inset * 2, request.frame.height() + request.inset * 2);
     fillPaint(placement.spec, decoration.paint, globalRect, request.workspaceView);

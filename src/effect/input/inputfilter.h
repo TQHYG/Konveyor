@@ -12,6 +12,8 @@
 namespace Konveyor
 {
 
+Config::BindModifiers bindModifiersOf(Qt::KeyboardModifiers modifiers);
+
 using PointerBind = std::function<bool(Config::BindTrigger, Config::BindModifiers, Config::MouseButton, Config::ScrollDirection)>;
 
 struct InputHandlers
@@ -28,11 +30,15 @@ struct InputHandlers
     std::function<bool(bool)> peekPointer;
 };
 
+using OverviewKeyHandler = std::function<bool(KWin::KeyboardKeyEvent *)>;
+
 class InputFilter : public KWin::InputEventFilter
 {
 public:
     explicit InputFilter(InputHandlers handlers);
     ~InputFilter() override;
+
+    void setOverviewKeys(OverviewKeyHandler handler);
 
     bool pointerButton(KWin::PointerButtonEvent *event) override;
     bool pointerMotion(KWin::PointerMotionEvent *event) override;
@@ -41,8 +47,10 @@ public:
 
 private:
     bool triggersBind(const KWin::KeyboardKeyEvent *event);
+    bool overviewTakesKey(KWin::KeyboardKeyEvent *event);
 
     InputHandlers m_handlers;
+    OverviewKeyHandler m_overviewKeys;
     QSet<quint32> m_swallowedKeys;
     QSet<Qt::MouseButton> m_swallowedButtons;
     HeldModifiers m_modifiers;

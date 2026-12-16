@@ -26,7 +26,10 @@ struct DBusHandlers
     std::function<QJsonDocument()> gestures;
     std::function<QJsonDocument(const QString &)> appRules;
     std::function<QString(const QString &)> setAppRule;
+    std::function<QString(const QString &)> setConfig;
     std::function<QJsonDocument()> signalFrames;
+    std::function<QJsonDocument()> overviewStatus;
+    std::function<QJsonDocument()> zoomTrace;
 };
 
 class DBusService : public QObject
@@ -49,6 +52,8 @@ public Q_SLOTS:
     Q_SCRIPTABLE QString FocusedOutput() const;
     Q_SCRIPTABLE QString Binds() const;
     Q_SCRIPTABLE QString OverviewState() const;
+    Q_SCRIPTABLE QString OverviewStatus() const;
+    Q_SCRIPTABLE QString ZoomTrace() const;
     Q_SCRIPTABLE QString Action(const QString &json);
     Q_SCRIPTABLE QString LoadConfigFile(const QString &path);
     Q_SCRIPTABLE QString LastBind() const;
@@ -58,6 +63,7 @@ public Q_SLOTS:
     Q_SCRIPTABLE QString ModifiersHeld() const;
     Q_SCRIPTABLE QString AppRules(const QString &json) const;
     Q_SCRIPTABLE QString SetAppRule(const QString &json);
+    Q_SCRIPTABLE QString SetConfig(const QString &json);
 
     void setMultiTouchActive(bool active);
     void setModifiersHeld(bool super, bool alt);

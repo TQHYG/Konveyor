@@ -2,6 +2,8 @@ find_package(KF6 REQUIRED COMPONENTS CoreAddons Service Config)
 find_package(Qt6 REQUIRED COMPONENTS Quick GuiPrivate DBus ShaderTools)
 include(ECMQmlModule)
 
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 add_library(konveyor_settings_model STATIC
     document/apprules.cpp
     document/apprules.h
@@ -10,12 +12,16 @@ add_library(konveyor_settings_model STATIC
     document/configdocument.cpp
     document/configdocument.h
     document/configdocumenttext.cpp
+    document/configoperations.cpp
+    document/configoperations.h
     document/configmigration.cpp
     document/configmigration.h
     document/nodecodec.cpp
     document/nodecodec.h
     document/nodepath.cpp
     document/nodepath.h
+    document/overviewdefaults.cpp
+    document/overviewdefaults.h
     store/configfile.cpp
     store/configfile.h
     store/edithistory.cpp
@@ -28,10 +34,11 @@ add_library(konveyor_settings_model STATIC
     values/layoutvalues.cpp
     values/livematching.cpp
     values/livematching.h
+    values/overvieweffectsvalues.cpp
     values/paintvalues.cpp
 )
 target_include_directories(konveyor_settings_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(konveyor_settings_model PUBLIC konveyor_config konveyor_layout Qt6::Core Qt6::Gui)
+target_link_libraries(konveyor_settings_model PUBLIC konveyor_config konveyor_layout KF6::ConfigCore KF6::ConfigGui Qt6::Core Qt6::Gui)
 target_compile_options(konveyor_settings_model PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(konveyor_settings_model PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -58,7 +65,7 @@ target_sources(konveyor_settings PRIVATE
     system/livesession.h
 )
 
-qt_add_resources(konveyor_settings taskbar_schema PREFIX /konveyor BASE store FILES store/taskbar.kcfg)
+qt_add_resources(konveyor_settings_model taskbar_schema PREFIX /konveyor BASE store FILES store/taskbar.kcfg)
 
 set(preview_preludes "${CMAKE_CURRENT_SOURCE_DIR}/preview/shaders")
 set(preview_shaders "${CMAKE_CURRENT_BINARY_DIR}/preview-shaders")
@@ -102,6 +109,7 @@ ecm_target_qml_sources(konveyor_settings PATH catalog/index SOURCES
     qml/catalog/index/MonitorsIndex.js
     qml/catalog/index/MotionIndex.js
     qml/catalog/index/MouseIndex.js
+    qml/catalog/index/OverviewIndex.js
     qml/catalog/index/TouchIndex.js
     qml/catalog/index/PlasmaIndex.js
     qml/catalog/index/TaskbarIndex.js
@@ -194,6 +202,7 @@ ecm_target_qml_sources(konveyor_settings PATH pages SOURCES
     qml/pages/MotionPage.qml
     qml/pages/MousePage.qml
     qml/pages/OutputOverridePage.qml
+    qml/pages/OverviewPage.qml
     qml/pages/PlasmaPage.qml
     qml/pages/RuleEditorPage.qml
     qml/pages/RulesPage.qml
@@ -219,6 +228,7 @@ ecm_target_qml_sources(konveyor_settings PATH previews SOURCES
     qml/previews/MonitorFrame.qml
     qml/previews/MotionOverview.qml
     qml/previews/NewColumnDiagram.qml
+    qml/previews/OverviewDemo.qml
     qml/previews/PaintFrame.qml
     qml/previews/PlacementDiagram.qml
     qml/previews/PlasmaPreview.qml
@@ -253,6 +263,8 @@ ecm_target_qml_sources(konveyor_settings PATH sections SOURCES
     qml/sections/InsertHintSection.qml
     qml/sections/LayoutKeys.js
     qml/sections/LayoutOverrides.qml
+    qml/sections/OverviewEffectRows.qml
+    qml/sections/OverviewEffectsSection.qml
     qml/sections/PlacementSection.qml
     qml/sections/RingSection.qml
     qml/sections/ScopedRow.qml

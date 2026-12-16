@@ -2,6 +2,7 @@
 
 #include <core/renderviewport.h>
 #include <effect/effectwindow.h>
+#include <main.h>
 #include <scene/shadowitem.h>
 #include <scene/windowitem.h>
 
@@ -37,6 +38,7 @@ KonveyorEffect::KonveyorEffect()
         performAction(bind.action);
     });
     d->engine.setNativeDesktopPresentation(true);
+    d->engine.setMaxWorkspaces(DesktopSync::maximum());
     d->flushTimer.setSingleShot(true);
     d->flushTimer.setInterval(0);
     connect(&d->flushTimer, &QTimer::timeout, this, &KonveyorEffect::flush);
@@ -49,8 +51,7 @@ KonveyorEffect::KonveyorEffect()
     connect(&d->pointerFocusTimer, &QTimer::timeout, this, &KonveyorEffect::followPointerFocus);
     d->edgeHoverTimer.setSingleShot(true);
     connect(&d->edgeHoverTimer, &QTimer::timeout, this, &KonveyorEffect::switchColumnAtEdge);
-    d->peekTimer.setSingleShot(true);
-    connect(&d->peekTimer, &QTimer::timeout, this, [this] { runPeekStep(d->peekKey.delayPassed(!peekBlocked())); });
+    startMetaHold();
     d->startupRulesTimer.setSingleShot(true);
     d->startupRulesTimer.setTimerType(Qt::PreciseTimer);
     connect(&d->startupRulesTimer, &QTimer::timeout, this, [this] { changeEngine().refreshRules(); });
@@ -60,8 +61,8 @@ KonveyorEffect::KonveyorEffect()
     connect(&d->accent, &AccentColor::changed, this, &KonveyorEffect::scheduleFlush);
     connectRegistries();
     connectDesktopSync();
-    connectOverviewSync();
     installInputFilter();
+    startOverview();
     startDBusService();
     d->windows.setWantsWindow([this](const Layout::WindowProperties &properties) { return readEngine().wantsWindow(properties); });
     d->windows.setPlacementOrder([this](KWin::Window *first, KWin::Window *second) { return placedBefore(first, second); });
@@ -80,6 +81,7 @@ KonveyorEffect::KonveyorEffect()
 
 KonveyorEffect::~KonveyorEffect()
 {
+    d->overview->teardown(KWin::kwinApp()->isTerminating());
     LayoutHandoff::give(d->engine, d->windows, d->hiddenPlacements);
     disconnect(&d->windows, nullptr, this, nullptr);
     disconnect(&d->desktops, nullptr, this, nullptr);
@@ -105,21 +107,25 @@ bool KonveyorEffect::placedBefore(KWin::Window *first, KWin::Window *second) con
         const std::optional<Layout::RestorePlacement> placement = id ? readEngine().placementOf(*id)
             : hidden != d->hiddenPlacements.constEnd()               ? std::optional(*hidden)
                                                                      : std::nullopt;
-        return placement
-            ? std::tuple(false, placement->workspace, placement->isFloating, placement->columnIndex, placement->tileIndex.value_or(0))
-            : std::tuple(true, Layout::WorkspaceId(0), false, std::size_t(0), std::size_t(0));
+        if (!placement) {
+            return std::tuple(true, std::size_t(0), Layout::WorkspaceId(0), false, std::size_t(0), std::size_t(0));
+        }
+        const std::size_t workspaceIndex = placement->slot ? placement->slot->index : 0;
+        return std::tuple(
+            false, workspaceIndex, placement->workspace, placement->isFloating, placement->columnIndex, placement->tileIndex.value_or(0));
     };
     return key(first) < key(second);
 }
 
 bool KonveyorEffect::isActive() const
 {
-    return d->animating || d->draggedOpacity || d->decorations.paintsBorders() || hasSpill();
+    return d->animating || d->draggedOpacity || d->decorations.paintsBorders() || !d->cornerCut.isEmpty() || hasSpill()
+        || d->overview->isActive();
 }
 
 bool KonveyorEffect::blocksDirectScanout() const
 {
-    return d->animating;
+    return d->animating || d->overview->isActive();
 }
 
 std::optional<QRectF> KonveyorEffect::spillHome(KWin::Window *window) const
@@ -201,6 +207,7 @@ void KonveyorEffect::flush()
     d->applier.apply(states);
     acknowledgeSettledModeChanges(states);
     updateDecorations(states);
+    updateCornerCuts(states);
     updateDropHint(states);
     updateDraggedOpacity(states);
     d->fullscreenShade.update(states);
@@ -210,6 +217,7 @@ void KonveyorEffect::flush()
     if (d->animating && !d->animationTimer.isActive()) {
         d->animationTimer.start();
     }
+    d->overview->flushed();
 }
 
 void KonveyorEffect::acknowledgeSettledModeChanges(const QList<Layout::WindowState> &states)
@@ -270,8 +278,7 @@ void KonveyorEffect::updateDropHint(const QList<Layout::WindowState> &states)
         return;
     }
     d->decorations.showDropHint(*moving, window,
-        {*hinted->dropHint, hinted->dropHintPaint, d->decorations.radiusFor(window, carrier->cornerRadius), output->geometryF(),
-            output->scale()});
+        {*hinted->dropHint, hinted->dropHintPaint, d->decorations.radiusFor(window, &*carrier), output->geometryF(), output->scale()});
 }
 
 void KonveyorEffect::updateDraggedOpacity(const QList<Layout::WindowState> &states)
@@ -297,6 +304,7 @@ bool KonveyorEffect::isDragged(KWin::Window *window) const
 void KonveyorEffect::applyConfig(const Config::Config &config)
 {
     d->clock.applyConfig(config.animations);
+    d->overview->configChanged(config);
     d->decorations.setBorderStyles(config.borderStyles, config.animations.reduceMotion || !config.animations.enabled);
     d->decorations.setAudioBeatThreshold(static_cast<float>(config.audioBeatThreshold));
     d->inputSignals->setReduceMotion(config.animations.reduceMotion || !config.animations.enabled);
@@ -306,9 +314,7 @@ void KonveyorEffect::applyConfig(const Config::Config &config)
     d->shortcuts.setBinds(config.binds);
     applyHotCorners(config);
     resetEdgeHover();
-    if (!config.experiments.peekDesktop.enabled) {
-        runPeekStep(d->peekKey.reset());
-    }
+    configureMetaHold(config);
     d->plasmaShell.setHideDesktopWidgets(config.hideDesktopWidgets);
     d->plasmaShell.setFillPanels(config.fillPanelsOnMaximize);
     MinimizeRule::apply(config.disableMinimize);
@@ -336,6 +342,9 @@ void KonveyorEffect::applyHotCorners(const Config::Config &config)
 
 bool KonveyorEffect::borderActivated(KWin::ElectricBorder border)
 {
+    if (d->overview->borderActivated(border)) {
+        return true;
+    }
     const auto flags = hotCornerFlags();
     const auto corner = std::ranges::find(flags, border, &std::pair<KWin::ElectricBorder, bool Config::HotCorners::*>::first);
     const QString output = outputNameAt(KWin::effects->cursorPos());
@@ -343,7 +352,7 @@ bool KonveyorEffect::borderActivated(KWin::ElectricBorder border)
     if (!d->reservedCorners.contains(border) || corner == flags.end() || !cornerOn(corners, corner->second)) {
         return false;
     }
-    changeEngine().setOverviewOpen(!readEngine().isOverviewOpen());
+    requestOverview(Layout::OverviewRequest::Toggle);
     return true;
 }
 
@@ -374,8 +383,7 @@ Layout::Hooks KonveyorEffect::makeHooks()
             d->dbus->requestTaskbarItem(static_cast<int>(number));
         }
     };
-    hooks.toggleOverview = [this] { showKdeOverview(d->engine.isOverviewOpen()); };
-    hooks.setOverviewOpen = [this](bool open) { showKdeOverview(open); };
+    hooks.requestOverview = [this](Layout::OverviewRequest request) { requestOverview(request); };
     hooks.windowMemoryChanged = [this] { d->memorySaveTimer.start(); };
     hooks.focusWindow = [this](Layout::WindowId id) {
         d->focusRequest = id;

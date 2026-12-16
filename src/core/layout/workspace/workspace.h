@@ -54,6 +54,8 @@ public:
     Workspace(const OutputArea &area, const Anim::Clock &clock, OptionsPtr globalOptions, std::optional<Config::NamedWorkspace> config);
 
     WorkspaceId id() const { return m_id; }
+    void adoptId(WorkspaceId id) { m_id = id; }
+    static WorkspaceId reserveId();
     const QString &name() const { return m_name; }
     void setName(const QString &name) { m_name = name; }
     void unname() { m_name.clear(); }
@@ -175,6 +177,12 @@ public:
     std::optional<WindowHit> windowUnder(QPointF pos) const;
     std::optional<QPointF> tileRenderPosition(WindowId id) const;
     DropSlot tiledDropSlotAt(QPointF pos, std::optional<Config::ColumnPosition> movingPin) const;
+    std::optional<DropSlot> canvasDropSlotAt(QPointF pos, WindowId dragged, std::optional<Config::ColumnPosition> movingPin) const;
+    CanvasAnchor canvasAnchor(DropSlot slot, WindowId dragged) const;
+    DropSlot canvasSlot(CanvasAnchor anchor) const;
+    ViewHold holdView() const { return m_strip.holdView(); }
+    void keepView(const ViewHold &hold) { m_strip.keepView(hold); }
+    void releaseView() { m_strip.releaseView(); }
     std::optional<QRectF> dropSlotRect(DropSlot position) const;
 
     void beginSwipe(bool isTouchpad);

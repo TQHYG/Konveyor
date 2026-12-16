@@ -33,6 +33,16 @@ void Engine::addWindow(WindowId id, const WindowProperties &properties, const QS
     if (d->monitors.empty() && d->orphanWorkspaces.empty()) {
         d->orphanWorkspaces.emplace_back(OutputArea(), d->clock, d->options, std::nullopt);
     }
+    if (restore && restore->revivesWorkspace && restore->slot && !d->workspaceById(restore->workspace)) {
+        Monitor *monitor = d->monitorByName(restore->slot->output);
+        if (!monitor) {
+            qCWarning(lcKonveyor) << "konveyor: cannot bring back workspace" << restore->workspace << "of window" << id << "because output"
+                                  << restore->slot->output << "is gone; placing the window normally";
+        } else if (!monitor->reviveWorkspace(restore->workspace, restore->slot->index)) {
+            qCWarning(lcKonveyor) << "konveyor: could not bring back workspace" << restore->workspace << "of window" << id << "on"
+                                  << restore->slot->output << "; placing the window normally";
+        }
+    }
     NewWindowPlan plan = d->planNewWindow(properties, preferredOutput, policy);
     const bool restoring = restore && d->workspaceById(restore->workspace);
     if (restoring) {
@@ -98,6 +108,11 @@ std::optional<RestorePlacement> Engine::placementOf(WindowId id) const
     }
     RestorePlacement placement;
     placement.workspace = workspace->id();
+    for (const Monitor &monitor : d->monitors) {
+        if (const auto index = monitor.indexOfWorkspace(workspace->id())) {
+            placement.slot = WorkspaceSlot {monitor.outputName(), *index};
+        }
+    }
     const Tile *tile = workspace->tileFor(id);
     placement.requestedSizingMode = tile->window().requestedMode();
     placement.returnsToFloating = tile->returnsToFloating && placement.requestedSizingMode != WindowMode::Normal;
@@ -140,8 +155,8 @@ QRectF Engine::Private::floatingFrameOf(const Workspace &workspace, WindowId id)
 void Engine::Private::restoreFloatingFrame(WindowId id, const QRectF &frame)
 {
     Workspace *workspace = workspaceOf(id);
-    const Tile *tile = workspace ? workspace->tileFor(id) : nullptr;
-    if (tile && workspace->isFloating(id)) {
+    const Tile *tile = workspace->tileFor(id);
+    if (workspace->isFloating(id)) {
         workspace->setFloatingFrame(id, frame.topLeft() - tile->windowOffset(), frame.size());
     }
 }

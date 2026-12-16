@@ -2,7 +2,9 @@
 
 #include "config/types.h"
 #include "document/apprules.h"
+#include "kwin/paintresult.h"
 #include "layout/common/desktoppeek.h"
+#include "layout/common/metahold.h"
 #include "layout/engine/engine.h"
 
 #include <effect/effect.h>
@@ -16,6 +18,7 @@
 namespace KWin
 {
 class Window;
+struct KeyboardKeyEvent;
 }
 
 namespace Konveyor
@@ -47,9 +50,13 @@ public:
     bool isActive() const override;
     bool borderActivated(KWin::ElectricBorder border) override;
     void prePaintScreen(KWin::ScreenPrePaintData &data) override;
+    KWinPaint::ScreenResult paintScreen(const KWin::RenderTarget &renderTarget, const KWin::RenderViewport &viewport, int mask,
+        const KWin::Region &deviceRegion, KWin::LogicalOutput *screen) override;
     void postPaintScreen() override;
     void prePaintWindow(KWin::RenderView *view, KWin::EffectWindow *w, KWin::WindowPrePaintData &data) override;
     PaintWindowResult paintWindow(const KWin::RenderTarget &renderTarget, const KWin::RenderViewport &viewport, KWin::EffectWindow *w,
+        int mask, const KWin::Region &deviceRegion, KWin::WindowPaintData &data) override;
+    KWinPaint::WindowResult drawWindow(const KWin::RenderTarget &renderTarget, const KWin::RenderViewport &viewport, KWin::EffectWindow *w,
         int mask, const KWin::Region &deviceRegion, KWin::WindowPaintData &data) override;
     bool blocksDirectScanout() const override;
 
@@ -75,16 +82,21 @@ private:
     std::optional<Settings::AppPlace> appPlace(Layout::WindowId id) const;
     QJsonDocument appRulesJson(const QString &json) const;
     QString setAppRuleJson(const QString &json);
+    QString setConfigJson(const QString &json);
     void applyHotCorners(const Config::Config &config);
     void handlePointerMotion(const QPointF &position, qint64 timestampMs);
     void trackEdgeHover(const QPointF &position);
     bool edgeSwitchBlocked() const;
     void switchColumnAtEdge();
     void resetEdgeHover();
-    bool handlePeekKey(int key, bool pressed, Qt::KeyboardModifiers modifiers);
-    bool handlePeekPointer(bool used);
+    void startMetaHold();
+    void configureMetaHold(const Config::Config &config);
+    bool handleMetaKey(int key, bool pressed, Qt::KeyboardModifiers modifiers);
+    bool handleMetaPointer(bool used);
+    void minimapClicked();
+    void runMetaHoldStep(const Layout::MetaHoldStep &step);
+    bool metaHoldStageAllowed() const;
     void trackPeekPointer(const QPointF &position);
-    void runPeekStep(Layout::PeekKey::Step step);
     bool peekBlocked() const;
     void beginPeek();
     void endPeek();
@@ -98,8 +110,13 @@ private:
     bool handleTouchUp(qint32 id, qint64 timestampMs);
     bool holdsToDecide(Layout::WindowId id, int phase);
     void decidePendingTouchMove(qint64 timestampMs);
-    void showKdeOverview(bool open);
-    void connectOverviewSync();
+    void requestOverview(Layout::OverviewRequest request);
+    bool overviewShown() const;
+    bool togglesOverview(const KWin::KeyboardKeyEvent &event) const;
+    bool hintKeyTaken(QChar letter) const;
+    std::optional<Config::Action> keyAction(const KWin::KeyboardKeyEvent &event) const;
+    void startOverview();
+    void connectOverviewLifecycle();
     void followActiveWindow();
     void followActiveWindowAfterClose();
     void onActiveWindowChanged();
@@ -147,6 +164,8 @@ private:
     const Layout::Engine &readEngine() const;
     void acknowledgeSettledModeChanges(const QList<Layout::WindowState> &states);
     void updateDecorations(const QList<Layout::WindowState> &states);
+    void connectCornerCuts();
+    void updateCornerCuts(const QList<Layout::WindowState> &states);
     void updateDropHint(const QList<Layout::WindowState> &states);
     void updateDraggedOpacity(const QList<Layout::WindowState> &states);
     bool isDragged(KWin::Window *window) const;

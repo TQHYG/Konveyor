@@ -16,15 +16,10 @@ struct WorkspaceSwipe
     std::size_t centerIndex = 0;
     double startIndex = 0;
     double currentIndex = 0;
-    std::optional<Anim::Animation> animation;
     VelocityTracker tracker;
     bool isTouchpad = false;
-    bool clampToRange = true;
-    std::optional<Anim::Duration> edgeScrollLastTime;
-    std::optional<Anim::Duration> edgeScrollActiveSince;
 
     std::pair<double, double> positionRange(std::size_t workspaceCount) const;
-    void startAnimationFrom(double from, const Anim::Clock &clock, const Config::AnimationParams &config);
 };
 
 class WorkspaceTransition
@@ -34,6 +29,7 @@ public:
     double targetIndex() const;
     void offset(int delta);
     bool isAnimating() const;
+    bool isRunning() const;
     bool isGesture() const { return m_isGesture; }
     WorkspaceSwipe *swipe() { return m_swipe ? &*m_swipe : nullptr; }
     Anim::Animation *animation() { return m_animation ? &*m_animation : nullptr; }

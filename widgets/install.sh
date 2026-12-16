@@ -40,17 +40,20 @@ source "$WIDGETS_DIR/lib.sh"
 
 RESTART_PLASMA=true
 KONTROL_PANEL_ONLY=false
+KONTROL_PANEL=true
 
 usage() {
     cat <<EOF
-Usage: widgets/install.sh [--no-restart] [--kontrol-panel-only]
+Usage: widgets/install.sh [--no-restart] [--kontrol-panel-only | --no-kontrol-panel]
 
-Installs the Konveyor widgets, their collector service and helper commands.
+Installs the Konveyor widgets, the Kontrol Panel, their collector service and helper commands.
 Run it again at any time to update them.
 
   --no-restart          Leave Plasma running; the new widgets load on its next start
   --kontrol-panel-only  Install only the Kontrol Panel: its service, shortcuts, helper commands and
                         friends collector, without the widgets and without restarting Plasma
+  --no-kontrol-panel    Install the widgets without the Kontrol Panel; removes it if installed and
+                        gives Meta and Alt+F1 back to the Plasma Application Launcher
 EOF
 }
 
@@ -58,10 +61,15 @@ for argument in "$@"; do
     case "$argument" in
     --no-restart) RESTART_PLASMA=false ;;
     --kontrol-panel-only) KONTROL_PANEL_ONLY=true ;;
+    --no-kontrol-panel) KONTROL_PANEL=false ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown option: $argument" ;;
     esac
 done
+
+if $KONTROL_PANEL_ONLY && ! $KONTROL_PANEL; then
+    die "--kontrol-panel-only and --no-kontrol-panel contradict each other; choose one"
+fi
 
 [[ $EUID -ne 0 ]] || die "run the widget installer as your normal user"
 [[ -e $SHARED_DIR/FileWatcher.qml ]] || die "widgets/shared/common is empty; run: git submodule update --init --recursive"
@@ -78,7 +86,7 @@ check_commands() {
         die "missing commands for the widgets: ${missing[*]} (run ./install.sh without --skip-deps, or install them)"
     fi
     python3 -c "import pynvml" >/dev/null 2>&1 || say "Note: install python-nvidia-ml-py for NVIDIA GPU stats in System and Process Monitor"
-    id -nG | grep -qwE 'systemd-journal|wheel|adm' \
+    grep -qwE 'systemd-journal|wheel|adm' <<<"$(id -nG)" \
         || say "Note: add yourself to systemd-journal to see every log in System Log: sudo usermod -aG systemd-journal $USER"
 }
 
@@ -107,6 +115,7 @@ install_kontrol_panel_alone() {
     check_commands
     prepare_kontrol_panel
     install_collector_service portals
+    install_kontrol_panel_plasmoid
     install_kontrol_panel
     say "The Kontrol Panel is installed; the other Konveyor widgets are not"
 }
@@ -115,6 +124,9 @@ main() {
     if $KONTROL_PANEL_ONLY; then
         install_kontrol_panel_alone
         return
+    fi
+    if ! $KONTROL_PANEL && ! $RESTART_PLASMA && [[ -e $LAUNCHER_SET_UP ]]; then
+        die "the Kontrol Panel button is still in a Plasma panel; run ./install.sh --no-kontrol-panel so Plasma restarts and the Application Launcher comes back"
     fi
     check_commands
     remove_keyboard_toggle
@@ -125,9 +137,15 @@ main() {
     configure_file_access
     install_collector_service
     install_plasmoids
-    install_games_shortcut
     "$WIDGETS_DIR/desktop-hider/desktop-containment" install
-    install_kontrol_panel
+    if $KONTROL_PANEL; then
+        install_games_shortcut
+        install_kontrol_panel
+    else
+        remove_games_shortcut
+        remove_kontrol_panel_service
+        restore_launcher_keys
+    fi
     if $RESTART_PLASMA; then
         take_over_launcher_and_restart
     else

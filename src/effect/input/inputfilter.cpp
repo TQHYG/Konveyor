@@ -51,6 +51,13 @@ bool levelActive(xkb_state *state, const char *name)
     return state && xkb_state_mod_name_is_active(state, name, XKB_STATE_MODS_EFFECTIVE) > 0;
 }
 
+Config::BindTrigger scrollTriggerOf(const KWin::PointerAxisEvent *event)
+{
+    return event->source == KWin::PointerAxisSource::Finger ? Config::BindTrigger::TouchpadScroll : Config::BindTrigger::Wheel;
+}
+
+}
+
 Config::BindModifiers bindModifiersOf(Qt::KeyboardModifiers modifiers)
 {
     Config::BindModifiers result;
@@ -75,13 +82,6 @@ Config::BindModifiers bindModifiersOf(Qt::KeyboardModifiers modifiers)
     return result;
 }
 
-Config::BindTrigger scrollTriggerOf(const KWin::PointerAxisEvent *event)
-{
-    return event->source == KWin::PointerAxisSource::Finger ? Config::BindTrigger::TouchpadScroll : Config::BindTrigger::Wheel;
-}
-
-}
-
 InputFilter::InputFilter(InputHandlers handlers)
     : KWin::InputEventFilter(KWin::InputFilterOrder::GlobalShortcut)
     , m_handlers(std::move(handlers))
@@ -98,6 +98,11 @@ InputFilter::InputFilter(InputHandlers handlers)
 InputFilter::~InputFilter()
 {
     QObject::disconnect(m_lockWatch);
+}
+
+void InputFilter::setOverviewKeys(OverviewKeyHandler handler)
+{
+    m_overviewKeys = std::move(handler);
 }
 
 DragMotionFilter::DragMotionFilter(std::function<void(const QPointF &, qint64)> moved)
@@ -184,7 +189,10 @@ bool InputFilter::keyboardKey(KWin::KeyboardKeyEvent *event)
         event->key = Qt::Key_unknown;
     }
     if (event->state == KWin::KeyboardKeyState::Released) {
-        return m_swallowedKeys.remove(event->nativeScanCode);
+        return m_swallowedKeys.remove(event->nativeScanCode) || overviewTakesKey(event);
+    }
+    if (overviewTakesKey(event)) {
+        return true;
     }
     if (triggersBind(event)) {
         m_swallowedKeys.insert(event->nativeScanCode);
@@ -194,6 +202,11 @@ bool InputFilter::keyboardKey(KWin::KeyboardKeyEvent *event)
         m_handlers.escapePressed();
     }
     return false;
+}
+
+bool InputFilter::overviewTakesKey(KWin::KeyboardKeyEvent *event)
+{
+    return m_overviewKeys && m_overviewKeys(event);
 }
 
 bool InputFilter::triggersBind(const KWin::KeyboardKeyEvent *event)

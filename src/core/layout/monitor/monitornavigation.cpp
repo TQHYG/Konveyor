@@ -3,7 +3,6 @@
 #include "layout/common/geometry.h"
 
 #include <algorithm>
-#include <cmath>
 #include <utility>
 
 namespace Konveyor::Layout
@@ -46,23 +45,11 @@ bool Monitor::wrapsWorkspaces() const
 
 void Monitor::switchWorkspaceUp()
 {
-    const WorkspaceSwipe *gesture = m_transition ? m_transition->swipe() : nullptr;
-    if (gesture && gesture->edgeScrollLastTime) {
-        const double value = std::clamp(std::ceil(gesture->currentIndex) - 1.0, 0.0, static_cast<double>(m_workspaces.size() - 1));
-        activateWorkspace(static_cast<std::size_t>(value));
-        return;
-    }
     activateWorkspace(workspaceAbove());
 }
 
 void Monitor::switchWorkspaceDown()
 {
-    const WorkspaceSwipe *gesture = m_transition ? m_transition->swipe() : nullptr;
-    if (gesture && gesture->edgeScrollLastTime) {
-        const double value = std::clamp(std::floor(gesture->currentIndex) + 1.0, 0.0, static_cast<double>(m_workspaces.size() - 1));
-        activateWorkspace(static_cast<std::size_t>(value));
-        return;
-    }
     activateWorkspace(workspaceBelow());
 }
 
@@ -77,6 +64,16 @@ std::optional<std::size_t> Monitor::previousWorkspaceIndex() const
 void Monitor::switchWorkspace(std::size_t idx)
 {
     activateWorkspace(std::min(idx, m_workspaces.size() - 1));
+}
+
+void Monitor::activateWorkspaceInstant(std::size_t idx)
+{
+    const std::size_t target = std::min(idx, m_workspaces.size() - 1);
+    if (target != m_activeWorkspaceIndex) {
+        m_previousWorkspaceId = m_workspaces[m_activeWorkspaceIndex].id();
+    }
+    m_activeWorkspaceIndex = target;
+    m_transition.reset();
 }
 
 void Monitor::goToWorkspaceOrBack(std::size_t idx)
@@ -202,23 +199,16 @@ void Monitor::moveColumnToWorkspace(std::size_t idx, bool activate)
     const quint64 columnId = active->id();
     QPointF oldRenderPos = m_workspaces[sourceIndex].scrolling().columnRenderPosition(columnId).value_or(QPointF());
     auto column = m_workspaces[sourceIndex].removeActiveColumn();
-    if (!column) {
-        return;
-    }
     oldRenderPos.ry() += workspaceHeightWithGap() * (static_cast<double>(sourceIndex) - static_cast<double>(newIndex));
 
     const Config::AnimationParams config = activate ? m_options->animations.workspaceSwitch : m_options->animations.windowMovement;
     const WorkspaceId newId = m_workspaces[newIndex].id();
     addColumn(newIndex, std::move(*column), activate, config);
 
-    const auto finalIndex = indexOfWorkspace(newId);
-    if (!finalIndex) {
-        return;
-    }
-    ColumnStrip &scrolling = m_workspaces[*finalIndex].scrolling();
+    ColumnStrip &scrolling = m_workspaces[*indexOfWorkspace(newId)].scrolling();
     Column *moved = scrolling.columnById(columnId);
     const auto newPos = scrolling.columnRenderPosition(columnId);
-    if (moved && newPos) {
+    if (newPos) {
         moved->slideFromWith(oldRenderPos - *newPos, config);
     }
 }
@@ -233,8 +223,8 @@ void Monitor::moveWorkspaceDown()
     if (m_options->layout.fixedWorkspaceCount == 0 && newIndex == m_workspaces.size() - 1) {
         appendEmptyWorkspace();
     }
-    if (m_options->layout.fixedWorkspaceCount == 0 && m_options->layout.emptyWorkspaceAboveFirst && m_activeWorkspaceIndex == 0) {
-        prependEmptyWorkspace();
+    if (m_options->layout.fixedWorkspaceCount == 0 && m_options->layout.emptyWorkspaceAboveFirst && m_activeWorkspaceIndex == 0
+        && prependEmptyWorkspace()) {
         newIndex += 1;
     }
 
@@ -255,8 +245,8 @@ void Monitor::moveWorkspaceUp()
     if (m_options->layout.fixedWorkspaceCount == 0 && m_activeWorkspaceIndex == m_workspaces.size() - 1) {
         appendEmptyWorkspace();
     }
-    if (m_options->layout.fixedWorkspaceCount == 0 && m_options->layout.emptyWorkspaceAboveFirst && newIndex == 0) {
-        prependEmptyWorkspace();
+    if (m_options->layout.fixedWorkspaceCount == 0 && m_options->layout.emptyWorkspaceAboveFirst && newIndex == 0
+        && prependEmptyWorkspace()) {
         newIndex += 1;
     }
 

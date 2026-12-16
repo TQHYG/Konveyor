@@ -4,6 +4,7 @@
 
 #include "dbus/dbusservice.h"
 #include "decorations/accentcolor.h"
+#include "decorations/cornercut.h"
 #include "decorations/decorationlayer.h"
 #include "decorations/fullscreenshade.h"
 #include "input/gesturefilter.h"
@@ -18,6 +19,7 @@
 #include "kwin/outputregistry.h"
 #include "kwin/windowapplier.h"
 #include "kwin/windowregistry.h"
+#include "overview/overviewsystem.h"
 #include "plasma/kontrolpanelstacking.h"
 #include "plasma/plasmashellsync.h"
 #include "plugin/configmanager.h"
@@ -138,6 +140,8 @@ struct KonveyorEffect::Private
     Layout::GestureRouter gestures;
     WindowApplier applier;
     DecorationLayer decorations;
+    CornerCut cornerCut;
+    bool cornerCutBlocked = false;
     FullscreenShade fullscreenShade;
     DesktopSync desktops;
     ShortcutManager shortcuts;
@@ -151,6 +155,7 @@ struct KonveyorEffect::Private
     std::unique_ptr<GestureFilter> gestureInput;
     std::unique_ptr<TouchpadContactReader> touchpadContacts;
     std::unique_ptr<DBusService> dbus;
+    std::unique_ptr<OverviewSystem> overview;
     QList<Layout::WorkspaceState> announcedWorkspaces;
     QTimer flushTimer;
     QTimer animationTimer;
@@ -159,8 +164,8 @@ struct KonveyorEffect::Private
     QTimer pointerFocusTimer;
     QTimer edgeHoverTimer;
     Layout::EdgeHoverTracker edgeHover;
-    QTimer peekTimer;
-    Layout::PeekKey peekKey;
+    QTimer metaHoldTimer;
+    Layout::MetaHold metaHold;
     std::optional<DesktopPeek> peek;
     QPointer<KWin::Window> pointerFocusCandidate;
     WindowMemoryStore memoryStore;

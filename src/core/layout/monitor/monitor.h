@@ -66,14 +66,17 @@ public:
     std::size_t activeWorkspaceIndex() const { return m_activeWorkspaceIndex; }
     Workspace &activeWorkspace() { return m_workspaces[m_activeWorkspaceIndex]; }
     const Workspace &activeWorkspace() const { return m_workspaces[m_activeWorkspaceIndex]; }
+    std::size_t workspaceAbove() const;
+    std::size_t workspaceBelow() const;
     std::optional<std::size_t> indexOfWorkspace(WorkspaceId id) const;
     std::optional<std::size_t> workspaceNamed(const QString &name) const;
     std::optional<std::size_t> workspaceOfWindow(WindowId id) const;
     bool hasWindow(WindowId id) const;
 
-    void insertEmptyWorkspace(std::size_t idx);
-    void prependEmptyWorkspace();
-    void appendEmptyWorkspace();
+    bool insertEmptyWorkspace(std::size_t idx);
+    bool prependEmptyWorkspace();
+    bool appendEmptyWorkspace();
+    bool reviveWorkspace(WorkspaceId id, std::size_t idx);
     void activateWorkspace(std::size_t idx);
     void selectWorkspaceWith(std::size_t idx, const std::optional<Config::AnimationParams> &config);
     void pruneWorkspaces();
@@ -81,6 +84,7 @@ public:
     void nameWorkspace(std::size_t idx, const QString &name);
     Workspace detachWorkspaceAt(std::size_t idx);
     void insertWorkspace(Workspace workspace, std::size_t idx, bool activate);
+    void ensureEdgeEmptyWorkspaces();
     void appendWorkspaces(std::vector<Workspace> workspaces);
     std::vector<Workspace> takeWorkspacesForOutput(const OutputArea &target);
 
@@ -104,6 +108,7 @@ public:
     void switchWorkspaceUp();
     void switchWorkspaceDown();
     void switchWorkspace(std::size_t idx);
+    void activateWorkspaceInstant(std::size_t idx);
     void goToWorkspaceOrBack(std::size_t idx);
     void switchWorkspacePrevious();
     void moveWorkspaceDown();
@@ -119,13 +124,12 @@ public:
     std::vector<double> workspaceRenderOffsets() const;
     double transitionProgress() const;
     bool isWorkspaceGesture() const { return m_transition && m_transition->isGesture(); }
+    bool isWorkspaceTransitioning() const { return m_transition && m_transition->isRunning(); }
+    std::optional<std::size_t> previousWorkspaceIndex() const;
 
     void beginWorkspaceSwipe(bool isTouchpad, bool continueMotion = true);
     std::optional<bool> updateWorkspaceSwipe(double deltaY, Anim::Duration timestamp, bool isTouchpad);
     bool endWorkspaceSwipe(std::optional<bool> isTouchpad);
-    void beginEdgeScroll();
-    bool edgeScrollBy(QPointF pos, double speed);
-    void endEdgeScroll();
 
     struct InsertTarget
     {
@@ -135,7 +139,6 @@ public:
     InsertTarget insertTargetAt(QPointF pos, bool workspaceMotion = true) const;
 
     std::optional<DropHint> dropHint;
-    bool overviewOpen = false;
 
 private:
     friend struct ConsistencyCheck;
@@ -145,9 +148,6 @@ private:
     void shiftForInsertion(std::size_t idx);
     void ownWorkspace(std::size_t idx);
     void addEmptyWorkspacesAround(std::size_t &workspaceIndex);
-    std::optional<std::size_t> previousWorkspaceIndex() const;
-    std::size_t workspaceAbove() const;
-    std::size_t workspaceBelow() const;
     bool wrapsWorkspaces() const;
     std::size_t resolveAddWorkspace(const MonitorAddTarget &target, AddTarget &workspaceTarget) const;
     double swipeDistance(const WorkspaceSwipe &gesture) const;

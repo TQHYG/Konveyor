@@ -20,6 +20,7 @@ struct DragOrigin
     QString output;
     std::size_t workspaceIndex = 0;
     WindowMode mode = WindowMode::Normal;
+    bool focused = false;
 };
 
 struct WindowDrag
@@ -36,6 +37,11 @@ struct WindowDrag
     bool fillsWidth = false;
     bool isFloating = false;
     DragOrigin origin;
+    std::optional<WorkspaceId> targetWorkspace;
+    bool canvas = false;
+    QSizeF canvasSize;
+    QPointF canvasOffset;
+    std::optional<DropSlot> canvasSlot;
 
     QPointF renderLocation() const;
 };
@@ -91,8 +97,8 @@ struct Engine::Private
     std::optional<WorkspaceId> viewGestureWorkspace;
     QString switchGestureOutput;
     std::optional<WindowId> resizeWindow;
-    bool overviewOpen = false;
     bool nativeDesktopPresentation = false;
+    std::optional<int> maxWorkspaces;
     Anim::Duration startupTime;
     bool rulesAtStartup = true;
     WindowMemory windowMemory;
@@ -102,7 +108,8 @@ struct Engine::Private
     QPointF originOf(const QString &outputName) const;
     bool usesWorkspaceMotion(const Monitor &monitor) const;
     std::vector<double> workspaceRenderOffsets(const Monitor &monitor) const;
-    void setOverviewState(bool open);
+    std::optional<StackDrag> stackDrag(const Monitor &monitor, const QHash<WindowId, WindowState> &states, QPointF origin) const;
+    void requestOverview(OverviewRequest request);
 
     Monitor *activeMonitor();
     Workspace *activeWorkspace();
@@ -176,17 +183,25 @@ struct Engine::Private
     void moveAllWindowsToMonitor(std::size_t monitorIndex);
 
     void appendWorkspaceStates(QList<WindowState> &states, const Workspace &workspace, const WorkspaceRenderContext &context) const;
+    std::optional<StackDropHint> dropHintSlot(const Monitor &monitor) const;
     std::optional<QRectF> dropHintRect(const Monitor &monitor) const;
     void appendMovedWindowState(QList<WindowState> &states) const;
 
     void beginInteractiveMoving(const QString &output);
+    void pullDraggedTile(QPointF delta, const QString &output);
+    void liftDraggedTile();
+    void finishCanvasDrag(WindowDrag move);
+    void placeDroppedTile(Monitor &monitor, std::size_t workspaceIndex, const DropSlot &position, double workspaceY, bool activate);
     void stopEdgeScroll();
     void finishResize();
     void edgeScrollAt(Monitor &monitor, QPointF local);
     void scrollDragEdges();
+    void beginDragEdgeScroll();
+    void updateCanvasDropHint(Monitor &monitor);
     void continueEdgeScroll();
     void moveDragToActiveOutput();
     void updateDropHint();
+    Monitor::InsertTarget dragInsertTarget(const Monitor &monitor) const;
     void setDragFloating(bool floating);
     void placeDragPointerOnFloatingTile();
     void interactiveMoveFinish();
