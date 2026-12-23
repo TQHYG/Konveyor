@@ -1,5 +1,6 @@
 #include "effect.h"
 
+#include <core/output.h>
 #include <effect/effecthandler.h>
 #include <effect/effectwindow.h>
 
@@ -10,6 +11,8 @@
 #include <QJsonObject>
 #include <QJsonValue>
 
+#include <algorithm>
+
 namespace ProcessMonitor
 {
 
@@ -19,14 +22,18 @@ namespace
 constexpr auto Service = "org.devl0rd.ProcessMonitor.FrameTelemetry";
 constexpr auto Path = "/FrameTelemetry";
 constexpr auto FrameMember = "FrameBatch";
-constexpr int FlushIntervalMs = 200;
+constexpr qint64 DefaultRefreshMHz = 60000;
+constexpr qint64 NanosPerSecond = 1000000000;
+constexpr qint64 MinFlushIntervalNs = 1000000;
+constexpr qint64 MaxFlushIntervalNs = 16000000;
 
 }
 
 TelemetryEffect::TelemetryEffect()
 {
     m_clock.start();
-    m_flushTimer.setInterval(FlushIntervalMs);
+    m_flushTimer.setSingleShot(true);
+    m_flushTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_flushTimer, &QTimer::timeout, this, &TelemetryEffect::flush);
     connect(KWin::effects, &KWin::EffectsHandler::windowAdded, this, &TelemetryEffect::track);
     connect(KWin::effects, &KWin::EffectsHandler::windowDeleted, this, [this](KWin::EffectWindow *window) { m_rates.remove(window); });
@@ -114,24 +121,54 @@ void TelemetryEffect::Watch(const QString &pidsJson)
     for (auto it = entry.pending.begin(); it != entry.pending.end();) {
         it = entry.pids.contains(it.key()) ? std::next(it) : entry.pending.erase(it);
     }
-    if (!m_flushTimer.isActive()) {
-        m_flushTimer.start();
-    }
 }
 
-void TelemetryEffect::recordFrame(qint64 pid, double frametime)
+qint64 TelemetryEffect::minFlushIntervalNs() const
+{
+    qint64 maxRefreshMHz = 0;
+    for (const KWin::LogicalOutput *screen : KWin::effects->screens()) {
+        if (screen) {
+            maxRefreshMHz = std::max(maxRefreshMHz, static_cast<qint64>(screen->refreshRate()));
+        }
+    }
+    if (maxRefreshMHz <= 0) {
+        maxRefreshMHz = DefaultRefreshMHz;
+    }
+    const qint64 framePeriodNs = (NanosPerSecond * 1000) / maxRefreshMHz;
+    return std::clamp((framePeriodNs * 3) / 4, MinFlushIntervalNs, MaxFlushIntervalNs);
+}
+
+void TelemetryEffect::recordFrame(qint64 pid, double frametime, qint64 nowNs)
 {
     const qint64 number = ++m_frameNumber;
+    bool queued = false;
     for (Subscriber &subscriber : m_subscribers) {
         if (subscriber.pids.contains(pid)) {
             subscriber.pending[pid].append({number, frametime});
+            queued = true;
         }
+    }
+    if (!queued) {
+        return;
+    }
+    const qint64 minInterval = minFlushIntervalNs();
+    const qint64 elapsed = m_lastFlushNs > 0 ? (nowNs - m_lastFlushNs) : minInterval;
+    if (elapsed >= minInterval) {
+        m_flushTimer.stop();
+        flush();
+        return;
+    }
+    if (!m_flushTimer.isActive()) {
+        const qint64 remainingNs = minInterval - elapsed;
+        const int delayMs = std::max(1, static_cast<int>((remainingNs + 999999) / 1000000));
+        m_flushTimer.start(delayMs);
     }
 }
 
 void TelemetryEffect::flush()
 {
     QDBusConnection bus = QDBusConnection::sessionBus();
+    bool sent = false;
     for (auto it = m_subscribers.begin(); it != m_subscribers.end(); ++it) {
         if (it->pending.isEmpty()) {
             continue;
@@ -149,6 +186,10 @@ void TelemetryEffect::flush()
             it.key(), QString::fromLatin1(Path), QString::fromLatin1(Service), QString::fromLatin1(FrameMember));
         signal << QString::fromUtf8(QJsonDocument(batch).toJson(QJsonDocument::Compact));
         bus.send(signal);
+        sent = true;
+    }
+    if (sent) {
+        m_lastFlushNs = m_clock.nsecsElapsed();
     }
 }
 
@@ -160,9 +201,10 @@ void TelemetryEffect::track(KWin::EffectWindow *window)
     m_rates.insert(window, {});
     connect(window, &KWin::EffectWindow::windowDamaged, this, [this, window] {
         const qint64 pid = window->pid();
-        const std::optional<double> frametime = m_rates[window].addFrame(m_clock.nsecsElapsed());
+        const qint64 nowNs = m_clock.nsecsElapsed();
+        const std::optional<double> frametime = m_rates[window].addFrame(nowNs);
         if (frametime && !m_subscribers.isEmpty()) {
-            recordFrame(pid, *frametime);
+            recordFrame(pid, *frametime, nowNs);
         }
     });
 }

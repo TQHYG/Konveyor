@@ -13,6 +13,8 @@ PopCard {
     readonly property var proc: root.focusProc
     readonly property var history: root.focusHistory
     readonly property int procPid: proc ? proc.pid : 0
+    readonly property int framePid: proc ? (proc.framePid || proc.pid) : 0
+    readonly property var frametimes: root.frametimesFor(framePid)
 
     title: i18n("Focused app")
     icon: "window"
@@ -26,6 +28,9 @@ PopCard {
         property color valueColor: Kirigami.Theme.textColor
         property var series: []
         property real rangeMax: 0
+        property real rangeFloor: 0
+        property real dangerFrom: -1
+        property color dangerColor: Kirigami.Theme.negativeTextColor
         property color lineColor: Kirigami.Theme.highlightColor
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -40,6 +45,9 @@ PopCard {
             height: parent.height * 0.55
             values: tile.series
             rangeMax: tile.rangeMax
+            rangeFloor: tile.rangeFloor
+            dangerFrom: tile.dangerFrom
+            dangerColor: tile.dangerColor
             lineColor: tile.lineColor
             gradient: false
             peakMarker: false
@@ -164,7 +172,10 @@ PopCard {
             label: i18n("Frame time")
             value: card.proc ? card.proc.frametime.toFixed(1) : ""
             unit: i18n("ms")
-            series: card.history.frametime || []
+            series: card.frametimes.length > 1 ? card.frametimes : (card.history.frametime || [])
+            rangeFloor: 33.333
+            dangerFrom: 16.667
+            dangerColor: Kirigami.Theme.negativeTextColor
             lineColor: Style.hue("down", Kirigami.Theme)
         }
         MetricTile {

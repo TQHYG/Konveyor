@@ -42,7 +42,8 @@ private:
         QHash<qint64, QVector<QPair<qint64, double>>> pending;
     };
 
-    void recordFrame(qint64 pid, double frametime);
+    void recordFrame(qint64 pid, double frametime, qint64 nowNs);
+    qint64 minFlushIntervalNs() const;
     void flush();
     void track(KWin::EffectWindow *window);
 
@@ -50,6 +51,7 @@ private:
     QHash<KWin::EffectWindow *, FrameRateTracker> m_rates;
     QHash<QString, Subscriber> m_subscribers;
     QTimer m_flushTimer;
+    qint64 m_lastFlushNs = 0;
     qint64 m_frameNumber = 0;
     QDBusServiceWatcher *m_subscriberWatcher = nullptr;
     bool m_registered = false;
