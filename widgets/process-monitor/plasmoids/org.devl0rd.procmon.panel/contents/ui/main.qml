@@ -133,6 +133,7 @@ PlasmoidItem {
     FrameTimes {
         id: frameTimes
         active: root.dataWanted
+        includeFocus: !root.overlayHost
         focusPid: root.focusPid
         focusFramePid: root.focusProc ? root.focusProc.framePid : 0
         overlayPids: monitorOverlay.pids
